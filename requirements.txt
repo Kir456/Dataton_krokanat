@@ -1,0 +1,18 @@
+torch>=2.0.0
+torchaudio>=2.0.0
+numpy<2.0.0
+
+pandas
+scikit-learn
+
+# --- Аудио-стек (Критично для фикса на Windows) ---
+soundfile
+
+onnx
+onnxruntime
+onnxscript
+
+faiss-cpu
+
+tqdm
+ipykernel
