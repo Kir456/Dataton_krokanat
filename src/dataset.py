@@ -112,21 +112,37 @@ class SpeakerDataset(Dataset):
             self.speaker_to_label = {}
         self.num_speakers = len(self.speaker_to_label)
 
-        # 3. СУПЕР-БЫСТРАЯ ФИЛЬТРАЦИЯ
+        # 3. СУПЕР-БЫСТРАЯ ФИЛЬТРАЦИЯ (Без коллизий имен!)
         print(f"Индексация файлов в {self.base_dir}...")
         
-        # Рекурсивно собираем имена всех файлов из всех подпапок
-        existing_files = set()
+        # Собираем уникальные "хвосты" путей с диска (например: "speaker_1/001.flac")
+        valid_suffixes = set()
         for root, dirs, files in os.walk(self.base_dir):
             for f in files:
-                existing_files.add(f)
+                # Соединяем путь и стандартизируем слеши
+                full_path = os.path.join(root, f).replace('\\', '/')
+                parts = full_path.split('/')
+                # Берем последние 2 части: папку диктора и имя файла
+                if len(parts) >= 2:
+                    valid_suffixes.add(f"{parts[-2]}/{parts[-1]}")
+
+        # Функция для проверки путей из CSV
+        def check_path(csv_path):
+            p = str(csv_path).replace('\\', '/')
+            parts = p.split('/')
+            if len(parts) >= 2:
+                return f"{parts[-2]}/{parts[-1]}" in valid_suffixes
+            return p in valid_suffixes
+            
+        # Фильтруем датафрейм
+        exists_mask = full_df[self.file_col].apply(check_path)
+        self.df = full_df[exists_mask].reset_index(drop=True)
         
-        # Сравниваем только по именам файлов (без учета путей)
-        full_df['just_filename'] = full_df[self.file_col].apply(os.path.basename)
-        self.df = full_df[full_df['just_filename'].isin(existing_files)].reset_index(drop=True)
-        self.df = self.df.drop(columns=['just_filename'])
-        
-        print(f"Готово! Найдено файлов: {len(self.df)} (из {len(full_df)} общих)")
+        # Убираем временную колонку, если она осталась от старого кода
+        if 'just_filename' in self.df.columns:
+            self.df = self.df.drop(columns=['just_filename'])
+            
+        print(f"Готово! Найдено РЕАЛЬНЫХ файлов: {len(self.df)} (из {len(full_df)} общих)")
 
     def __len__(self):
         return len(self.df)
