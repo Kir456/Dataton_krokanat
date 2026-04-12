@@ -115,16 +115,15 @@ class SpeakerDataset(Dataset):
         # 3. СУПЕР-БЫСТРАЯ ФИЛЬТРАЦИЯ
         print(f"Индексация файлов в {self.base_dir}...")
         
-        # Получаем множество (set) всех файлов, которые реально есть в папке (занимает миллисекунды)
-        existing_files = set(os.listdir(self.base_dir))
+        # Рекурсивно собираем имена всех файлов из всех подпапок
+        existing_files = set()
+        for root, dirs, files in os.walk(self.base_dir):
+            for f in files:
+                existing_files.add(f)
         
-        # Создаем временную колонку только с именами файлов (без путей)
+        # Сравниваем только по именам файлов (без учета путей)
         full_df['just_filename'] = full_df[self.file_col].apply(os.path.basename)
-        
-        # Оставляем только те строки, которые физически лежат в папке
         self.df = full_df[full_df['just_filename'].isin(existing_files)].reset_index(drop=True)
-        
-        # Убираем временную колонку
         self.df = self.df.drop(columns=['just_filename'])
         
         print(f"Готово! Найдено файлов: {len(self.df)} (из {len(full_df)} общих)")
