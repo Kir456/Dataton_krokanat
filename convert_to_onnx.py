@@ -54,12 +54,13 @@ def main():
 
     sd = torch.load(pt_path, map_location=device, weights_only=False)
 
-    num_classes = None
-    if num_classes is None and isinstance(sd, dict) and "classifier.weight" in sd:
-        num_classes = int(sd["classifier.weight"].shape[0])
-    if num_classes is None:
-        raise ValueError("num_classes is not specified and not inferable from checkpoint")
+    if isinstance(sd, dict) and 'model_state_dict' in sd:
+        state_dict_to_load = sd['model_state_dict']
+    else:
+        state_dict_to_load = sd
 
+    num_classes = 1000
+    
     # Загружаем оригинальную модель для получения весов
     model = ECAPASpeakerId(
         sample_rate=sample_rate,
@@ -69,7 +70,9 @@ def main():
         embed_dim=embed_dim,
         num_classes=num_classes,
     ).to(device)
-    model.load_state_dict(sd, strict=False)
+    
+    # Загружаем правильный словарь!
+    model.load_state_dict(state_dict_to_load, strict=False)
     model.eval()
 
     # Создаём ONNX-совместимую обёртку
