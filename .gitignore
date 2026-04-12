@@ -1,0 +1,17 @@
+# Виртуальные окружения и кэш
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# Данные (аудио и архивы)
+train_part_1/
+test_public/
+*.tar.gz
+*.zip
+
+# Разметка и сабмиты
+*.csv
+
+# Веса моделей
+*.pt
+*.onnx
