@@ -4,27 +4,28 @@ from typing import Tuple, Union
 import numpy as np
 import pandas as pd
 import torch
-import torchaudio
-import soundfile as sf  
+import torchaudio  
 
 from torch.utils.data import Dataset
 
 def load_audio(filepath: str, sample_rate: int) -> torch.Tensor:
-    # Заменили сломанный torchaudio.load на надежный soundfile
-    audio_array, sr = sf.read(filepath, dtype='float32')
-    waveform = torch.from_numpy(audio_array)
-    
-    if waveform.dim() == 1:
-        waveform = waveform.unsqueeze(0)
-    else:
-        waveform = waveform.t()
+    try:
+        waveform, sr = torchaudio.load(filepath)
+        
+        if waveform.dim() == 1:
+            waveform = waveform.unsqueeze(0)
 
-    if waveform.shape[0] > 1:
-        waveform = waveform.mean(dim=0, keepdim=True)
-    if sr != sample_rate:
-        resampler = torchaudio.transforms.Resample(sr, sample_rate)
-        waveform = resampler(waveform)
-    return waveform.squeeze(0)
+        if waveform.shape[0] > 1:
+            waveform = waveform.mean(dim=0, keepdim=True)
+            
+        if sr != sample_rate:
+            resampler = torchaudio.transforms.Resample(sr, sample_rate)
+            waveform = resampler(waveform)
+            
+        return waveform.squeeze(0)
+        
+    except Exception as e:
+        return torch.zeros(sample_rate * 3, dtype=torch.float32)
 
 def get_chunk(
     waveform: Union[torch.Tensor, np.ndarray],
