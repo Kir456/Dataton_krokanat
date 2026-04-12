@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import torch
 import torchaudio
-import soundfile as sf  # <-- ДОБАВИЛИ ИМПОРТ
+import soundfile as sf  
 
 from torch.utils.data import Dataset
 
@@ -14,7 +14,6 @@ def load_audio(filepath: str, sample_rate: int) -> torch.Tensor:
     audio_array, sr = sf.read(filepath, dtype='float32')
     waveform = torch.from_numpy(audio_array)
     
-    # torchaudio ожидает размерность [каналы, время], делаем так же
     if waveform.dim() == 1:
         waveform = waveform.unsqueeze(0)
     else:
@@ -27,31 +26,19 @@ def load_audio(filepath: str, sample_rate: int) -> torch.Tensor:
         waveform = resampler(waveform)
     return waveform.squeeze(0)
 
-
 def get_chunk(
     waveform: Union[torch.Tensor, np.ndarray],
     chunk_len: Union[Tuple[int, int], int],
     random_chunk: bool = True,
 ):
-    """Get random chunk
-
-    Args:
-        waveform: torch.Tensor (1, samples) or (samples, )
-        chunk_len: either a specific chunk length or a range within which the chunk length falls
-        random_chunk: whether to take a random chunk or not
-    Returns:
-        torch.Tensor (1, exactly chunk_len) or (exactly chunk_len, )
-    """
     ndim = len(waveform.shape)
     is_torch = False
 
-    # first, convert to 1-dim numpy.array (to not confuse tile, repeat and so on)
     if isinstance(waveform, torch.Tensor):
         waveform = waveform.detach().numpy()
         is_torch = True
 
     if ndim == 2:
-        # squeeze it for now
         waveform = waveform[0]
 
     data_len = len(waveform)
@@ -64,7 +51,6 @@ def get_chunk(
         if random_chunk:
             chunk_start = random.randint(0, data_len - chunk_len)
         waveform = waveform[chunk_start : chunk_start + chunk_len]
-
     elif data_len > 0:
         repeat_factor = chunk_len // data_len + 1
         waveform = np.tile(waveform, repeat_factor)
@@ -75,12 +61,23 @@ def get_chunk(
 
     if ndim == 2:
         waveform = waveform[None, :]
-
     if is_torch:
         waveform = torch.tensor(waveform)
 
     return waveform
 
+# ==========================================
+# 2. АУГМЕНТАЦИИ ДЛЯ ВОЛНЫ (НОВОЕ)
+# ==========================================
+
+def add_random_noise(waveform: torch.Tensor, noise_level: float = 0.005) -> torch.Tensor:
+    """Добавляет легкий белый шум к аудио для повышения робастности модели"""
+    noise = torch.randn_like(waveform) * noise_level
+    return waveform + noise
+
+# ==========================================
+# 3. ОБНОВЛЕННЫЙ DATASET (ПОДДЕРЖКА КАРУСЕЛИ)
+# ==========================================
 
 class SpeakerDataset(Dataset):
     def __init__(
@@ -93,7 +90,8 @@ class SpeakerDataset(Dataset):
         filepath_col: str = "filepath",
         speaker_id_col: str = "speaker_id",
     ):
-        self.df = pd.read_csv(csv_path)
+        # 1. Читаем ВЕСЬ csv
+        full_df = pd.read_csv(csv_path)
         self.file_col = filepath_col
         self.spk_col = speaker_id_col
         self.sample_rate = sample_rate
@@ -101,17 +99,35 @@ class SpeakerDataset(Dataset):
         self.is_train = is_train
         self.base_dir = base_dir
 
-        assert (
-            self.file_col in self.df.columns
-        ), f"Column '{self.file_col}' not found in CSV"
-        self.has_sid = self.spk_col in self.df.columns
+        assert self.file_col in full_df.columns, f"Column '{self.file_col}' not found"
+        self.has_sid = self.spk_col in full_df.columns
 
+        # 2. ГЛОБАЛЬНЫЙ СЛОВАРЬ (КРИТИЧЕСКИ ВАЖНО)
+        # Мы формируем классы по ВСЕМУ датасету, а не только по текущему архиву
         if self.has_sid:
-            speakers = sorted(self.df[self.spk_col].unique())
+            speakers = sorted(full_df[self.spk_col].unique())
             self.speaker_to_label = {spk: i for i, spk in enumerate(speakers)}
         else:
             self.speaker_to_label = {}
         self.num_speakers = len(self.speaker_to_label)
+
+        # 3. ФИЛЬТРАЦИЯ (Оставляем только то, что физически есть на диске)
+        print(f"Поиск распакованных файлов в {self.base_dir}...")
+        
+        # Формируем полные пути
+        paths = []
+        for path in full_df[self.file_col]:
+            if not os.path.isabs(path) and self.base_dir:
+                paths.append(os.path.normpath(os.path.join(self.base_dir, path)))
+            else:
+                paths.append(path)
+                
+        # Проверяем, существует ли файл
+        exists_mask = [os.path.exists(p) for p in paths]
+        
+        # Обрезаем датафрейм (теперь в нем только аудио из текущего архива)
+        self.df = full_df[exists_mask].reset_index(drop=True)
+        print(f"Готово! Найдено файлов: {len(self.df)} (из {len(full_df)} общих)")
 
     def __len__(self):
         return len(self.df)
@@ -119,14 +135,21 @@ class SpeakerDataset(Dataset):
     def __getitem__(self, idx: int):
         row = self.df.iloc[idx]
         path = row[self.file_col]
+        
         if not os.path.isabs(path) and self.base_dir:
             path = os.path.normpath(os.path.join(self.base_dir, path))
 
         waveform = load_audio(path, self.sample_rate)
         waveform = get_chunk(waveform, self.num_samples, not self.is_train)
+        
+        # 4. ПРИМЕНЯЕМ АУГМЕНТАЦИЮ ТОЛЬКО ПРИ ОБУЧЕНИИ
+        if self.is_train and random.random() < 0.3: # С вероятностью 30%
+            waveform = add_random_noise(waveform)
+
         if self.has_sid:
             spk = row[self.spk_col]
             label = self.speaker_to_label[spk]
         else:
             label = -1
+            
         return waveform, label
