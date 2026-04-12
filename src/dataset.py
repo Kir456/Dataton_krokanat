@@ -112,22 +112,21 @@ class SpeakerDataset(Dataset):
             self.speaker_to_label = {}
         self.num_speakers = len(self.speaker_to_label)
 
-        # 3. ФИЛЬТРАЦИЯ (Оставляем только то, что физически есть на диске)
-        print(f"Поиск распакованных файлов в {self.base_dir}...")
+        # 3. СУПЕР-БЫСТРАЯ ФИЛЬТРАЦИЯ
+        print(f"Индексация файлов в {self.base_dir}...")
         
-        # Формируем полные пути
-        paths = []
-        for path in full_df[self.file_col]:
-            if not os.path.isabs(path) and self.base_dir:
-                paths.append(os.path.normpath(os.path.join(self.base_dir, path)))
-            else:
-                paths.append(path)
-                
-        # Проверяем, существует ли файл
-        exists_mask = [os.path.exists(p) for p in paths]
+        # Получаем множество (set) всех файлов, которые реально есть в папке (занимает миллисекунды)
+        existing_files = set(os.listdir(self.base_dir))
         
-        # Обрезаем датафрейм (теперь в нем только аудио из текущего архива)
-        self.df = full_df[exists_mask].reset_index(drop=True)
+        # Создаем временную колонку только с именами файлов (без путей)
+        full_df['just_filename'] = full_df[self.file_col].apply(os.path.basename)
+        
+        # Оставляем только те строки, которые физически лежат в папке
+        self.df = full_df[full_df['just_filename'].isin(existing_files)].reset_index(drop=True)
+        
+        # Убираем временную колонку
+        self.df = self.df.drop(columns=['just_filename'])
+        
         print(f"Готово! Найдено файлов: {len(self.df)} (из {len(full_df)} общих)")
 
     def __len__(self):
