@@ -1,18 +1,20 @@
+# --- Ядро и вычисления ---
 torch>=2.0.0
 torchaudio>=2.0.0
 numpy<2.0.0
 
+# --- Работа с данными ---
 pandas
 scikit-learn
 
-# --- Аудио-стек (Критично для фикса на Windows) ---
-soundfile
-
+# --- ONNX и деплой ---
 onnx
 onnxruntime
 onnxscript
 
+# --- Поиск ближайших соседей ---
 faiss-cpu
 
+# --- Инфраструктура и UI ---
 tqdm
 ipykernel
