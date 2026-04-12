@@ -155,7 +155,7 @@ class SpeakerDataset(Dataset):
             path = os.path.normpath(os.path.join(self.base_dir, path))
 
         waveform = load_audio(path, self.sample_rate)
-        waveform = get_chunk(waveform, self.num_samples, not self.is_train)
+        waveform = get_chunk(waveform, self.num_samples, self.is_train)
         
         # 4. ПРИМЕНЯЕМ АУГМЕНТАЦИЮ ТОЛЬКО ПРИ ОБУЧЕНИИ
         if self.is_train and random.random() < 0.3: # С вероятностью 30%
