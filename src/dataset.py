@@ -5,8 +5,12 @@ import numpy as np
 import pandas as pd
 import torch
 import torchaudio  
-
 from torch.utils.data import Dataset
+
+try:
+    from speechbrain.processing.speech_augmentation import EnvCorrupt
+except ImportError:
+    EnvCorrupt = None
 
 def load_audio(filepath: str, sample_rate: int) -> torch.Tensor:
     try:
@@ -67,19 +71,6 @@ def get_chunk(
 
     return waveform
 
-# ==========================================
-# 2. АУГМЕНТАЦИИ ДЛЯ ВОЛНЫ (НОВОЕ)
-# ==========================================
-
-def add_random_noise(waveform: torch.Tensor, noise_level: float = 0.005) -> torch.Tensor:
-    """Добавляет легкий белый шум к аудио для повышения робастности модели"""
-    noise = torch.randn_like(waveform) * noise_level
-    return waveform + noise
-
-# ==========================================
-# 3. ОБНОВЛЕННЫЙ DATASET (ПОДДЕРЖКА КАРУСЕЛИ)
-# ==========================================
-
 class SpeakerDataset(Dataset):
     def __init__(
         self,
@@ -90,8 +81,8 @@ class SpeakerDataset(Dataset):
         base_dir: str | None = None,
         filepath_col: str = "filepath",
         speaker_id_col: str = "speaker_id",
+        noise_dir: str = "data/noise" # Путь к папке с шумами MUSAN и RIR
     ):
-        # 1. Читаем ВЕСЬ csv
         full_df = pd.read_csv(csv_path)
         self.file_col = filepath_col
         self.spk_col = speaker_id_col
@@ -103,8 +94,6 @@ class SpeakerDataset(Dataset):
         assert self.file_col in full_df.columns, f"Column '{self.file_col}' not found"
         self.has_sid = self.spk_col in full_df.columns
 
-        # 2. ГЛОБАЛЬНЫЙ СЛОВАРЬ (КРИТИЧЕСКИ ВАЖНО)
-        # Мы формируем классы по ВСЕМУ датасету, а не только по текущему архиву
         if self.has_sid:
             speakers = sorted(full_df[self.spk_col].unique())
             self.speaker_to_label = {spk: i for i, spk in enumerate(speakers)}
@@ -112,21 +101,33 @@ class SpeakerDataset(Dataset):
             self.speaker_to_label = {}
         self.num_speakers = len(self.speaker_to_label)
 
-        # 3. СУПЕР-БЫСТРАЯ ФИЛЬТРАЦИЯ (Без коллизий имен!)
+        self.corrupter = None
+        if self.is_train and EnvCorrupt is not None:
+            rir_path = os.path.join(noise_dir, "RIRs")
+            musan_speech = os.path.join(noise_dir, "musan", "speech")
+            musan_noise = os.path.join(noise_dir, "musan", "noise")
+            
+            if os.path.exists(rir_path) and os.path.exists(musan_noise):
+                self.corrupter = EnvCorrupt(
+                    openrir_folder=rir_path,
+                    babble_prob=0.3,
+                    reverb_prob=0.3,
+                    noise_prob=0.3,
+                    babble_folder=musan_speech,
+                    noise_folder=musan_noise
+                )
+                print("SpeechBrain EnvCorrupt активирован!")
+
         print(f"Индексация файлов в {self.base_dir}...")
         
-        # Собираем уникальные "хвосты" путей с диска (например: "speaker_1/001.flac")
         valid_suffixes = set()
         for root, dirs, files in os.walk(self.base_dir):
             for f in files:
-                # Соединяем путь и стандартизируем слеши
                 full_path = os.path.join(root, f).replace('\\', '/')
                 parts = full_path.split('/')
-                # Берем последние 2 части: папку диктора и имя файла
                 if len(parts) >= 2:
                     valid_suffixes.add(f"{parts[-2]}/{parts[-1]}")
 
-        # Функция для проверки путей из CSV
         def check_path(csv_path):
             p = str(csv_path).replace('\\', '/')
             parts = p.split('/')
@@ -134,11 +135,9 @@ class SpeakerDataset(Dataset):
                 return f"{parts[-2]}/{parts[-1]}" in valid_suffixes
             return p in valid_suffixes
             
-        # Фильтруем датафрейм
         exists_mask = full_df[self.file_col].apply(check_path)
         self.df = full_df[exists_mask].reset_index(drop=True)
         
-        # Убираем временную колонку, если она осталась от старого кода
         if 'just_filename' in self.df.columns:
             self.df = self.df.drop(columns=['just_filename'])
             
@@ -157,9 +156,9 @@ class SpeakerDataset(Dataset):
         waveform = load_audio(path, self.sample_rate)
         waveform = get_chunk(waveform, self.num_samples, self.is_train)
         
-        # 4. ПРИМЕНЯЕМ АУГМЕНТАЦИЮ ТОЛЬКО ПРИ ОБУЧЕНИИ
-        if self.is_train and random.random() < 0.3: # С вероятностью 30%
-            waveform = add_random_noise(waveform)
+        if self.is_train and self.corrupter is not None:
+            lengths = torch.ones(1)
+            waveform = self.corrupter(waveform.unsqueeze(0), lengths).squeeze(0)
 
         if self.has_sid:
             spk = row[self.spk_col]

@@ -1,20 +1,15 @@
-# --- Ядро и вычисления ---
+# === Deep Learning Core ===
 torch>=2.0.0
 torchaudio>=2.0.0
-numpy<2.0.0
 
-# --- Работа с данными ---
-pandas
-scikit-learn
+# === Data & Metrics ===
+numpy>=1.24.0
+pandas>=2.0.0
+faiss-cpu>=1.7.4  # Замените на faiss-gpu, если поиск эмбеддингов происходит на видеокарте
 
-# --- ONNX и деплой ---
-onnx
-onnxruntime
-onnxscript
+# === Utils ===
+tqdm>=4.65.0
 
-# --- Поиск ближайших соседей ---
-faiss-cpu
-
-# --- Инфраструктура и UI ---
-tqdm
-ipykernel
+# === Production Export ===
+onnx>=1.14.0
+onnxruntime>=1.15.0
